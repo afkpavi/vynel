@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import {
   AlertCircle,
   ArrowLeft,
@@ -13,57 +13,111 @@ import {
   Film,
   Heart,
   NotebookPen,
+  RotateCcw,
   Star,
   User,
 } from "lucide-react";
+import { LogMovieModal } from "@/components/movies/log-movie-modal";
 import { MoviePosterCard } from "@/components/movies/movie-poster-card";
+import { SpoilerReview } from "@/components/movies/spoiler-review";
+import {
+  StarRatingDisplay,
+  StarRatingInput,
+} from "@/components/movies/star-rating";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError } from "@/lib/api";
+import { useSession } from "@/lib/auth-client";
 import {
   formatRuntime,
   moviesApi,
   tmdbImageUrl,
   type MovieDetailResult,
 } from "@/lib/movies";
+import { cn } from "@/lib/utils";
 
 export default function MovieDetailPage() {
   const params = useParams<{ tmdbId: string }>();
+  const router = useRouter();
+  const { data: session } = useSession();
   const tmdbId = params?.tmdbId;
 
   const [data, setData] = useState<MovieDetailResult | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [isUpdatingState, setIsUpdatingState] = useState(false);
+  const [logModalOpen, setLogModalOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!tmdbId) return;
-    let cancelled = false;
-
-    async function loadMovie() {
-      setIsLoading(true);
-      setError(null);
+  const loadMovie = useCallback(
+    async (silent = false) => {
+      if (!tmdbId) return;
+      if (!silent) {
+        setIsLoading(true);
+        setError(null);
+      }
       try {
         const res = await moviesApi.detail(tmdbId);
-        if (!cancelled) setData(res);
+        setData(res);
       } catch (err) {
-        if (cancelled) return;
-        if (err instanceof ApiError) {
-          setError(err.message);
-        } else {
-          setError("Unable to load movie details.");
+        if (!silent) {
+          if (err instanceof ApiError) {
+            setError(err.message);
+          } else {
+            setError("Unable to load movie details.");
+          }
         }
       } finally {
-        if (!cancelled) setIsLoading(false);
+        if (!silent) setIsLoading(false);
       }
-    }
+    },
+    [tmdbId],
+  );
 
-    loadMovie();
-    return () => {
-      cancelled = true;
-    };
-  }, [tmdbId]);
+  useEffect(() => {
+    loadMovie(false);
+  }, [loadMovie]);
+
+  async function handleStateUpdate(payload: {
+    watched?: boolean;
+    liked?: boolean;
+    watchlisted?: boolean;
+    rating?: number | null;
+  }) {
+    if (!session) {
+      router.push("/login");
+      return;
+    }
+    if (!data || isUpdatingState) return;
+
+    setIsUpdatingState(true);
+    try {
+      const res = await moviesApi.updateState(data.movie.tmdbId, payload);
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              viewerState: res.state,
+              vynelStats: res.vynelStats,
+            }
+          : prev,
+      );
+    } catch {
+      // Keep previous state on failure
+    } finally {
+      setIsUpdatingState(false);
+    }
+  }
+
+  function handleOpenLogModal() {
+    if (!session) {
+      router.push("/login");
+      return;
+    }
+    setLogModalOpen(true);
+  }
 
   if (isLoading) {
     return (
@@ -101,10 +155,23 @@ export default function MovieDetailPage() {
     );
   }
 
-  const { movie, directors, cast, recommendations, vynelStats } = data;
+  const {
+    movie,
+    directors,
+    cast,
+    recommendations,
+    vynelStats,
+    viewerState,
+    recentReviews,
+  } = data;
   const backdropUrl = tmdbImageUrl(movie.backdropPath, "w1280");
   const posterUrl = tmdbImageUrl(movie.posterPath, "w500");
   const runtimeLabel = formatRuntime(movie.runtime);
+
+  const watched = viewerState?.watched ?? false;
+  const liked = viewerState?.liked ?? false;
+  const watchlisted = viewerState?.watchlisted ?? false;
+  const rating = viewerState?.rating ?? null;
 
   return (
     <div className="pb-16">
@@ -141,7 +208,7 @@ export default function MovieDetailPage() {
       </div>
 
       {/* Main Content */}
-      <div className="mx-auto -mt-28 max-w-5xl px-4 sm:-mt-36 sm:px-6 relative z-10 space-y-10">
+      <div className="relative z-10 mx-auto -mt-28 max-w-5xl space-y-10 px-4 sm:-mt-36 sm:px-6">
         <div className="flex flex-col gap-6 md:flex-row md:items-start md:gap-8">
           {/* Poster */}
           <div className="mx-auto w-44 shrink-0 sm:w-52 md:mx-0">
@@ -220,86 +287,124 @@ export default function MovieDetailPage() {
               </div>
             )}
 
-            {/* Ratings + Quick Actions Bar (Phase 3 hooks) */}
+            {/* Ratings + Letterboxd Quick Actions */}
             <div className="grid gap-4 pt-2 sm:grid-cols-2">
               <Card className="bg-card/80">
-                <CardContent className="flex items-center justify-between gap-4 p-4">
-                  <div className="space-y-0.5">
-                    <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                      Vynel Rating
-                    </p>
-                    <div className="flex items-baseline gap-1.5">
-                      <Star className="size-4 fill-primary text-primary self-center" />
-                      <span className="text-xl font-semibold">
-                        {vynelStats.averageRating !== null
-                          ? vynelStats.averageRating.toFixed(1)
+                <CardContent className="flex h-full flex-col justify-between gap-4 p-4">
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="space-y-0.5">
+                      <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                        Vynel Rating
+                      </p>
+                      <div className="flex items-baseline gap-1.5">
+                        <Star className="size-4 self-center fill-primary text-primary" />
+                        <span className="text-xl font-semibold">
+                          {vynelStats.averageRating !== null
+                            ? vynelStats.averageRating.toFixed(1)
+                            : "—"}
+                        </span>
+                        <span className="text-xs text-muted-foreground">
+                          / 5 ({vynelStats.ratingCount})
+                        </span>
+                      </div>
+                    </div>
+                    <Separator orientation="vertical" className="h-10" />
+                    <div className="space-y-0.5 text-right">
+                      <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                        TMDB
+                      </p>
+                      <p className="text-xl font-semibold">
+                        {movie.voteAverage !== null
+                          ? movie.voteAverage.toFixed(1)
                           : "—"}
-                      </span>
-                      <span className="text-xs text-muted-foreground">
-                        / 5 ({vynelStats.ratingCount})
-                      </span>
+                        <span className="text-xs font-normal text-muted-foreground">
+                          {" "}
+                          / 10
+                        </span>
+                      </p>
                     </div>
                   </div>
-                  <Separator orientation="vertical" className="h-10" />
-                  <div className="space-y-0.5 text-right">
-                    <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                      TMDB
-                    </p>
-                    <p className="text-xl font-semibold">
-                      {movie.voteAverage !== null
-                        ? movie.voteAverage.toFixed(1)
-                        : "—"}
-                      <span className="text-xs font-normal text-muted-foreground">
-                        {" "}
-                        / 10
-                      </span>
-                    </p>
+
+                  <Separator />
+
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-muted-foreground">
+                      Your rating
+                    </span>
+                    <StarRatingInput
+                      value={rating}
+                      onChange={(nextRating) =>
+                        handleStateUpdate({ rating: nextRating })
+                      }
+                      disabled={isUpdatingState}
+                      size="md"
+                    />
                   </div>
                 </CardContent>
               </Card>
 
               <Card className="bg-card/80">
-                <CardContent className="flex flex-col justify-between gap-2.5 p-4">
+                <CardContent className="flex h-full flex-col justify-between gap-3 p-4">
                   <div className="flex items-center justify-between gap-2">
                     <Button
-                      variant="secondary"
+                      variant={watched ? "default" : "secondary"}
                       size="sm"
-                      className="flex-1"
-                      disabled
-                      title="Available in Phase 3"
+                      className={cn(
+                        "flex-1",
+                        watched &&
+                          "bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40 hover:bg-emerald-500/30",
+                      )}
+                      disabled={isUpdatingState}
+                      onClick={() => handleStateUpdate({ watched: !watched })}
                     >
                       <Eye className="size-4" />
-                      Watch
+                      {watched ? "Watched" : "Watch"}
                     </Button>
                     <Button
-                      variant="secondary"
+                      variant={liked ? "default" : "secondary"}
                       size="sm"
-                      className="flex-1"
-                      disabled
-                      title="Available in Phase 3"
+                      className={cn(
+                        "flex-1",
+                        liked &&
+                          "bg-rose-500/20 text-rose-300 ring-1 ring-rose-500/40 hover:bg-rose-500/30",
+                      )}
+                      disabled={isUpdatingState}
+                      onClick={() => handleStateUpdate({ liked: !liked })}
                     >
-                      <Heart className="size-4" />
-                      Like
+                      <Heart
+                        className={cn("size-4", liked && "fill-current")}
+                      />
+                      {liked ? "Liked" : "Like"}
                     </Button>
                     <Button
-                      variant="secondary"
+                      variant={watchlisted ? "default" : "secondary"}
                       size="sm"
-                      className="flex-1"
-                      disabled
-                      title="Available in Phase 3"
+                      className={cn(
+                        "flex-1",
+                        watchlisted &&
+                          "bg-sky-500/20 text-sky-300 ring-1 ring-sky-500/40 hover:bg-sky-500/30",
+                      )}
+                      disabled={isUpdatingState}
+                      onClick={() =>
+                        handleStateUpdate({ watchlisted: !watchlisted })
+                      }
                     >
-                      <Bookmark className="size-4" />
-                      List
+                      <Bookmark
+                        className={cn("size-4", watchlisted && "fill-current")}
+                      />
+                      {watchlisted ? "Saved" : "Watchlist"}
                     </Button>
                   </div>
+
                   <Button
                     size="sm"
                     className="w-full"
-                    disabled
-                    title="Available in Phase 3"
+                    onClick={handleOpenLogModal}
                   >
                     <NotebookPen className="size-4" />
-                    Log or Review (Phase 3)
+                    {viewerState && viewerState.logCount > 0
+                      ? `Log again (${viewerState.logCount} logged)`
+                      : "Log or Review"}
                   </Button>
                 </CardContent>
               </Card>
@@ -307,12 +412,96 @@ export default function MovieDetailPage() {
           </div>
         </div>
 
+        {/* Recent Reviews */}
+        <section className="space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="font-serif text-2xl tracking-tight">
+              Recent Reviews
+            </h2>
+            <span className="text-xs text-muted-foreground">
+              {vynelStats.logCount}{" "}
+              {vynelStats.logCount === 1 ? "diary log" : "diary logs"}
+            </span>
+          </div>
+
+          {recentReviews.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-border bg-card/40 p-8 text-center">
+              <p className="text-sm text-muted-foreground">
+                No reviews yet. Be the first to log and review{" "}
+                <span className="text-foreground font-medium">
+                  {movie.title}
+                </span>
+                .
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {recentReviews.map((item) => {
+                const profileHref = item.user.handle
+                  ? `/u/${item.user.handle}`
+                  : "#";
+                return (
+                  <Card key={item.id} className="bg-card/60">
+                    <CardContent className="space-y-3 p-5">
+                      <div className="flex items-center justify-between gap-3">
+                        <Link
+                          href={profileHref}
+                          className="flex items-center gap-2.5 hover:opacity-90"
+                        >
+                          <Avatar className="size-8">
+                            {item.user.image && (
+                              <AvatarImage
+                                src={item.user.image}
+                                alt={item.user.name}
+                              />
+                            )}
+                            <AvatarFallback>
+                              {item.user.name.slice(0, 2).toUpperCase()}
+                            </AvatarFallback>
+                          </Avatar>
+                          <div>
+                            <p className="text-sm font-medium leading-tight">
+                              {item.user.name}
+                            </p>
+                            {item.user.handle && (
+                              <p className="text-xs text-muted-foreground">
+                                @{item.user.handle}
+                              </p>
+                            )}
+                          </div>
+                        </Link>
+
+                        <div className="flex items-center gap-2.5 text-xs text-muted-foreground">
+                          {item.isRewatch && (
+                            <span
+                              className="inline-flex items-center gap-1 rounded-full bg-secondary px-2 py-0.5 text-[11px]"
+                              title="Rewatch"
+                            >
+                              <RotateCcw className="size-3" />
+                              Rewatch
+                            </span>
+                          )}
+                          <StarRatingDisplay rating={item.rating} />
+                          <span>{item.watchedDate}</span>
+                        </div>
+                      </div>
+
+                      <SpoilerReview
+                        content={item.review}
+                        hasSpoilers={item.hasSpoilers}
+                      />
+                    </CardContent>
+                  </Card>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
         {/* Top Cast */}
         {cast.length > 0 && (
           <section className="space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="font-serif text-2xl tracking-tight">Top Cast</h2>
-            </div>
+            <h2 className="font-serif text-2xl tracking-tight">Top Cast</h2>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
               {cast.map((person) => {
                 const profileUrl = tmdbImageUrl(person.profilePath, "w185");
@@ -365,6 +554,20 @@ export default function MovieDetailPage() {
           </section>
         )}
       </div>
+
+      <LogMovieModal
+        open={logModalOpen}
+        onOpenChange={setLogModalOpen}
+        movie={{
+          tmdbId: movie.tmdbId,
+          title: movie.title,
+          releaseYear: movie.releaseYear,
+          posterPath: movie.posterPath,
+        }}
+        defaultRating={rating}
+        defaultIsRewatch={watched}
+        onSuccess={() => loadMovie(true)}
+      />
     </div>
   );
 }

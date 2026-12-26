@@ -1,4 +1,4 @@
-import { MediaType } from "@prisma/client";
+import { MediaType, type Media } from "@prisma/client";
 import { env } from "../config/env.js";
 import { AppError } from "../lib/errors.js";
 import { prisma } from "../lib/prisma.js";
@@ -84,6 +84,30 @@ export interface MovieCastMember {
   profilePath: string | null;
 }
 
+export interface ViewerMovieState {
+  watched: boolean;
+  liked: boolean;
+  watchlisted: boolean;
+  rating: number | null;
+  logCount: number;
+}
+
+export interface MovieReviewItem {
+  id: string;
+  watchedDate: string;
+  isRewatch: boolean;
+  rating: number | null;
+  review: string;
+  hasSpoilers: boolean;
+  createdAt: string;
+  user: {
+    id: string;
+    name: string;
+    handle: string | null;
+    image: string | null;
+  };
+}
+
 export interface MovieDetailResult {
   movie: {
     id: string;
@@ -110,6 +134,8 @@ export interface MovieDetailResult {
     ratingCount: number;
     logCount: number;
   };
+  viewerState: ViewerMovieState | null;
+  recentReviews: MovieReviewItem[];
 }
 
 function parseReleaseYear(releaseDate?: string | null): number | null {
@@ -143,6 +169,10 @@ function mapMovieSummary(item: TmdbMovieListItem): MovieSummary {
   };
 }
 
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 async function tmdbFetch<T>(
   endpoint: string,
   params: Record<string, string | number | undefined> = {},
@@ -165,7 +195,6 @@ async function tmdbFetch<T>(
     }
   }
 
-  // Support both TMDB v4 Read Access Token (JWT) and v3 API Key
   const isBearerToken = apiKey.startsWith("eyJ") || apiKey.length > 40;
   const headers: Record<string, string> = {
     Accept: "application/json",
@@ -177,7 +206,32 @@ async function tmdbFetch<T>(
     url.searchParams.set("api_key", apiKey);
   }
 
-  const response = await fetch(url, { headers });
+  let response: Response | null = null;
+  let lastError: unknown = null;
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      response = await fetch(url, {
+        headers,
+        signal: AbortSignal.timeout(10000),
+      });
+      break;
+    } catch (err) {
+      lastError = err;
+      if (attempt < 2) {
+        await sleep(200 * (attempt + 1));
+      }
+    }
+  }
+
+  if (!response) {
+    throw new AppError(
+      502,
+      "TMDB_UNREACHABLE",
+      "Unable to reach TMDB right now. Please try again.",
+      lastError instanceof Error ? lastError.message : undefined,
+    );
+  }
 
   if (response.status === 404) {
     throw new AppError(404, "MOVIE_NOT_FOUND", "Movie not found on TMDB");
@@ -202,7 +256,71 @@ async function tmdbFetch<T>(
   return (await response.json()) as T;
 }
 
+async function upsertMediaFromTmdb(data: TmdbMovieDetailResponse): Promise<Media> {
+  const genreNames = (data.genres ?? []).map((g) => g.name);
+  const releaseDateObj = parseReleaseDate(data.release_date);
+  const voteAverage =
+    typeof data.vote_average === "number"
+      ? Math.round(data.vote_average * 10) / 10
+      : null;
+
+  return prisma.media.upsert({
+    where: {
+      tmdbId_mediaType: {
+        tmdbId: data.id,
+        mediaType: MediaType.MOVIE,
+      },
+    },
+    create: {
+      tmdbId: data.id,
+      mediaType: MediaType.MOVIE,
+      title: data.title,
+      originalTitle: data.original_title ?? null,
+      tagline: data.tagline || null,
+      overview: data.overview || null,
+      releaseDate: releaseDateObj,
+      runtime: data.runtime ?? null,
+      posterPath: data.poster_path ?? null,
+      backdropPath: data.backdrop_path ?? null,
+      genres: genreNames,
+      voteAverage,
+      voteCount: data.vote_count ?? null,
+      cachedAt: new Date(),
+    },
+    update: {
+      title: data.title,
+      originalTitle: data.original_title ?? null,
+      tagline: data.tagline || null,
+      overview: data.overview || null,
+      releaseDate: releaseDateObj,
+      runtime: data.runtime ?? null,
+      posterPath: data.poster_path ?? null,
+      backdropPath: data.backdrop_path ?? null,
+      genres: genreNames,
+      voteAverage,
+      voteCount: data.vote_count ?? null,
+      cachedAt: new Date(),
+    },
+  });
+}
+
 export const tmdbService = {
+  async ensureMediaByTmdbId(tmdbId: number): Promise<Media> {
+    const existing = await prisma.media.findUnique({
+      where: {
+        tmdbId_mediaType: {
+          tmdbId,
+          mediaType: MediaType.MOVIE,
+        },
+      },
+    });
+
+    if (existing) return existing;
+
+    const data = await tmdbFetch<TmdbMovieDetailResponse>(`/movie/${tmdbId}`);
+    return upsertMediaFromTmdb(data);
+  },
+
   async searchMovies(query: string, page = 1): Promise<PaginatedMovies> {
     const data = await tmdbFetch<TmdbPaginatedResponse<TmdbMovieListItem>>(
       "/search/movie",
@@ -266,56 +384,58 @@ export const tmdbService = {
     };
   },
 
-  async getMovieDetail(tmdbId: number): Promise<MovieDetailResult> {
+  async getMovieDetail(
+    tmdbId: number,
+    viewerUserId?: string,
+  ): Promise<MovieDetailResult> {
     const data = await tmdbFetch<TmdbMovieDetailResponse>(`/movie/${tmdbId}`, {
       append_to_response: "credits,recommendations",
     });
 
-    const genreNames = (data.genres ?? []).map((g) => g.name);
-    const releaseDateObj = parseReleaseDate(data.release_date);
-    const voteAverage =
-      typeof data.vote_average === "number"
-        ? Math.round(data.vote_average * 10) / 10
-        : null;
+    const media = await upsertMediaFromTmdb(data);
 
-    const media = await prisma.media.upsert({
-      where: {
-        tmdbId_mediaType: {
-          tmdbId: data.id,
-          mediaType: MediaType.MOVIE,
-        },
-      },
-      create: {
-        tmdbId: data.id,
-        mediaType: MediaType.MOVIE,
-        title: data.title,
-        originalTitle: data.original_title ?? null,
-        tagline: data.tagline || null,
-        overview: data.overview || null,
-        releaseDate: releaseDateObj,
-        runtime: data.runtime ?? null,
-        posterPath: data.poster_path ?? null,
-        backdropPath: data.backdrop_path ?? null,
-        genres: genreNames,
-        voteAverage,
-        voteCount: data.vote_count ?? null,
-        cachedAt: new Date(),
-      },
-      update: {
-        title: data.title,
-        originalTitle: data.original_title ?? null,
-        tagline: data.tagline || null,
-        overview: data.overview || null,
-        releaseDate: releaseDateObj,
-        runtime: data.runtime ?? null,
-        posterPath: data.poster_path ?? null,
-        backdropPath: data.backdrop_path ?? null,
-        genres: genreNames,
-        voteAverage,
-        voteCount: data.vote_count ?? null,
-        cachedAt: new Date(),
-      },
-    });
+    const [ratingAgg, logCount, viewerStateRecord, viewerLogCount, reviews] =
+      await Promise.all([
+        prisma.userMediaState.aggregate({
+          where: { mediaId: media.id, rating: { not: null } },
+          _avg: { rating: true },
+          _count: { rating: true },
+        }),
+        prisma.diaryLog.count({
+          where: { mediaId: media.id },
+        }),
+        viewerUserId
+          ? prisma.userMediaState.findUnique({
+              where: {
+                userId_mediaId: { userId: viewerUserId, mediaId: media.id },
+              },
+            })
+          : Promise.resolve(null),
+        viewerUserId
+          ? prisma.diaryLog.count({
+              where: { userId: viewerUserId, mediaId: media.id },
+            })
+          : Promise.resolve(0),
+        prisma.diaryLog.findMany({
+          where: {
+            mediaId: media.id,
+            review: { not: null },
+            NOT: { review: "" },
+          },
+          orderBy: { createdAt: "desc" },
+          take: 10,
+          include: {
+            user: {
+              select: {
+                id: true,
+                name: true,
+                handle: true,
+                image: true,
+              },
+            },
+          },
+        }),
+      ]);
 
     const directors = (data.credits?.crew ?? [])
       .filter((member) => member.job === "Director")
@@ -339,6 +459,11 @@ export const tmdbService = {
       ? media.releaseDate.toISOString().slice(0, 10)
       : null;
 
+    const avgRating =
+      ratingAgg._avg.rating !== null
+        ? Math.round(ratingAgg._avg.rating * 10) / 10
+        : null;
+
     return {
       movie: {
         id: media.id,
@@ -361,10 +486,29 @@ export const tmdbService = {
       cast,
       recommendations,
       vynelStats: {
-        averageRating: null,
-        ratingCount: 0,
-        logCount: 0,
+        averageRating: avgRating,
+        ratingCount: ratingAgg._count.rating,
+        logCount,
       },
+      viewerState: viewerUserId
+        ? {
+            watched: viewerStateRecord?.watched ?? false,
+            liked: viewerStateRecord?.liked ?? false,
+            watchlisted: viewerStateRecord?.watchlisted ?? false,
+            rating: viewerStateRecord?.rating ?? null,
+            logCount: viewerLogCount,
+          }
+        : null,
+      recentReviews: reviews.map((item) => ({
+        id: item.id,
+        watchedDate: item.watchedDate.toISOString().slice(0, 10),
+        isRewatch: item.isRewatch,
+        rating: item.rating,
+        review: item.review ?? "",
+        hasSpoilers: item.hasSpoilers,
+        createdAt: item.createdAt.toISOString(),
+        user: item.user,
+      })),
     };
   },
 };

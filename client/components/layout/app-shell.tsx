@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -14,6 +14,7 @@ import {
   Plus,
   User,
 } from "lucide-react";
+import { ComposeModal } from "@/components/feed/compose-modal";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
@@ -41,6 +42,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const { data: session, isPending } = useSession();
+  const [composeOpen, setComposeOpen] = useState(false);
 
   const user = session?.user as SessionUserWithHandle | undefined;
 
@@ -53,6 +55,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   async function handleSignOut() {
     await signOut();
     router.refresh();
+  }
+
+  function handleOpenCompose() {
+    if (!user) {
+      router.push("/login");
+      return;
+    }
+    setComposeOpen(true);
   }
 
   const profileHref = user?.handle ? `/u/${user.handle}` : "/login";
@@ -71,14 +81,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         {isPending ? (
           <Skeleton className="size-8 rounded-full" />
         ) : user ? (
-          <Link href={profileHref}>
-            <Avatar className="size-8">
-              {user.image && <AvatarImage src={user.image} alt={user.name} />}
-              <AvatarFallback>
-                {user.name.slice(0, 2).toUpperCase()}
-              </AvatarFallback>
-            </Avatar>
-          </Link>
+          <div className="flex items-center gap-2">
+            <Button size="sm" onClick={handleOpenCompose}>
+              <Plus className="size-4" />
+              Post
+            </Button>
+            <Link href={profileHref}>
+              <Avatar className="size-8">
+                {user.image && <AvatarImage src={user.image} alt={user.name} />}
+                <AvatarFallback>
+                  {user.name.slice(0, 2).toUpperCase()}
+                </AvatarFallback>
+              </Avatar>
+            </Link>
+          </div>
         ) : (
           <Button asChild size="sm">
             <Link href="/login">Sign in</Link>
@@ -151,9 +167,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </Link>
             </nav>
 
-            <Button className="w-full" disabled title="Coming in Phase 3 & 4">
+            <Button className="w-full" onClick={handleOpenCompose}>
               <Plus className="size-4" />
-              Log or Post
+              New Post
             </Button>
           </div>
 
@@ -244,6 +260,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           );
         })}
       </nav>
+
+      <ComposeModal
+        open={composeOpen}
+        onOpenChange={setComposeOpen}
+        onCreated={() => {
+          router.refresh();
+        }}
+      />
     </div>
   );
 }

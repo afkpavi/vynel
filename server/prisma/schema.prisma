@@ -19,8 +19,16 @@ model User {
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
-  sessions Session[]
-  accounts Account[]
+  sessions      Session[]
+  accounts      Account[]
+  mediaStates   UserMediaState[]
+  diaryLogs     DiaryLog[]
+  favoriteFilms FavoriteFilm[]
+  posts         Post[]
+  postLikes     PostLike[]
+  postBookmarks PostBookmark[]
+  following     Follow[]         @relation("UserFollowing")
+  followers     Follow[]         @relation("UserFollowers")
 
   @@map("user")
 }
@@ -74,6 +82,19 @@ model Verification {
   @@map("verification")
 }
 
+model Follow {
+  followerId  String
+  followingId String
+  createdAt   DateTime @default(now())
+
+  follower  User @relation("UserFollowing", fields: [followerId], references: [id], onDelete: Cascade)
+  following User @relation("UserFollowers", fields: [followingId], references: [id], onDelete: Cascade)
+
+  @@id([followerId, followingId])
+  @@index([followingId])
+  @@map("follow")
+}
+
 enum MediaType {
   MOVIE
 }
@@ -97,7 +118,154 @@ model Media {
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
+  userStates    UserMediaState[]
+  diaryLogs     DiaryLog[]
+  favoriteFilms FavoriteFilm[]
+  posts         Post[]
+
   @@unique([tmdbId, mediaType])
   @@index([title])
   @@map("media")
+}
+
+model UserMediaState {
+  id          String    @id @default(cuid())
+  userId      String
+  mediaId     String
+  watched     Boolean   @default(false)
+  liked       Boolean   @default(false)
+  watchlisted Boolean   @default(false)
+  rating      Float?
+  watchedAt   DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  media Media @relation(fields: [mediaId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, mediaId])
+  @@index([userId, watched])
+  @@index([userId, watchlisted])
+  @@index([userId, liked])
+  @@index([mediaId, rating])
+  @@map("user_media_state")
+}
+
+model DiaryLog {
+  id          String   @id @default(cuid())
+  userId      String
+  mediaId     String
+  watchedDate DateTime
+  isRewatch   Boolean  @default(false)
+  rating      Float?
+  review      String?
+  hasSpoilers Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  media Media @relation(fields: [mediaId], references: [id], onDelete: Cascade)
+  post  Post?
+
+  @@index([userId, watchedDate(sort: Desc)])
+  @@index([mediaId, createdAt(sort: Desc)])
+  @@map("diary_log")
+}
+
+model FavoriteFilm {
+  id        String   @id @default(cuid())
+  userId    String
+  mediaId   String
+  position  Int
+  createdAt DateTime @default(now())
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  media Media @relation(fields: [mediaId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, position])
+  @@unique([userId, mediaId])
+  @@index([userId])
+  @@map("favorite_film")
+}
+
+enum PostType {
+  POST
+  LOG
+  REPOST
+  QUOTE
+  REPLY
+}
+
+model Post {
+  id         String   @id @default(cuid())
+  authorId   String
+  type       PostType @default(POST)
+  content    String?
+  mediaId    String?
+  diaryLogId String?  @unique
+  repostOfId String?
+  parentId   String?
+  rootId     String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  author   User      @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  media    Media?    @relation(fields: [mediaId], references: [id], onDelete: SetNull)
+  diaryLog DiaryLog? @relation(fields: [diaryLogId], references: [id], onDelete: Cascade)
+
+  repostOf    Post?  @relation("PostReposts", fields: [repostOfId], references: [id], onDelete: Cascade)
+  reposts     Post[] @relation("PostReposts")
+  parent      Post?  @relation("PostReplies", fields: [parentId], references: [id], onDelete: Cascade)
+  replies     Post[] @relation("PostReplies")
+  root        Post?  @relation("PostThread", fields: [rootId], references: [id], onDelete: Cascade)
+  threadPosts Post[] @relation("PostThread")
+
+  attachments PostAttachment[]
+  likes       PostLike[]
+  bookmarks   PostBookmark[]
+
+  @@index([authorId, createdAt(sort: Desc)])
+  @@index([createdAt(sort: Desc)])
+  @@index([parentId, createdAt(sort: Asc)])
+  @@index([repostOfId])
+  @@map("post")
+}
+
+model PostAttachment {
+  id        String   @id @default(cuid())
+  postId    String
+  url       String
+  order     Int      @default(0)
+  createdAt DateTime @default(now())
+
+  post Post @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@index([postId])
+  @@map("post_attachment")
+}
+
+model PostLike {
+  userId    String
+  postId    String
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  post Post @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@id([userId, postId])
+  @@index([postId])
+  @@map("post_like")
+}
+
+model PostBookmark {
+  userId    String
+  postId    String
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  post Post @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@id([userId, postId])
+  @@index([userId, createdAt(sort: Desc)])
+  @@map("post_bookmark")
 }

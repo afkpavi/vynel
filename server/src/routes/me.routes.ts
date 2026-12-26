@@ -9,6 +9,7 @@ import {
 } from "../middleware/auth.middleware.js";
 import { validate } from "../middleware/validate.js";
 import { storageService } from "../services/storage/index.js";
+import { tmdbService } from "../services/tmdb.service.js";
 
 const RESERVED_HANDLES = new Set([
   "admin",
@@ -239,6 +240,78 @@ meRouter.post(
       });
 
       res.status(201).json({ user, upload: uploaded });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+const favoritesBodySchema = z.object({
+  tmdbIds: z
+    .array(z.number().int().positive())
+    .max(4, "You can pick up to 4 favorite films")
+    .refine(
+      (ids) => new Set(ids).size === ids.length,
+      "Favorite films must be unique",
+    ),
+});
+
+meRouter.put(
+  "/favorites",
+  requireAuth,
+  validate({ body: favoritesBodySchema }),
+  async (req, res, next) => {
+    try {
+      const { auth } = req as AuthenticatedRequest;
+      const { tmdbIds } = req.body as z.infer<typeof favoritesBodySchema>;
+      const userId = auth!.user.id;
+
+      const mediaRecords = await Promise.all(
+        tmdbIds.map((tmdbId) => tmdbService.ensureMediaByTmdbId(tmdbId)),
+      );
+
+      await prisma.$transaction(async (tx) => {
+        await tx.favoriteFilm.deleteMany({ where: { userId } });
+
+        if (mediaRecords.length > 0) {
+          await tx.favoriteFilm.createMany({
+            data: mediaRecords.map((media, idx) => ({
+              userId,
+              mediaId: media.id,
+              position: idx + 1,
+            })),
+          });
+        }
+      });
+
+      const favorites = await prisma.favoriteFilm.findMany({
+        where: { userId },
+        orderBy: { position: "asc" },
+        include: { media: true },
+      });
+
+      res.json({
+        favorites: favorites.map((fav) => ({
+          position: fav.position,
+          movie: {
+            id: fav.media.id,
+            tmdbId: fav.media.tmdbId,
+            mediaType: fav.media.mediaType,
+            title: fav.media.title,
+            overview: fav.media.overview ?? "",
+            releaseDate: fav.media.releaseDate
+              ? fav.media.releaseDate.toISOString().slice(0, 10)
+              : null,
+            releaseYear: fav.media.releaseDate
+              ? fav.media.releaseDate.getUTCFullYear()
+              : null,
+            posterPath: fav.media.posterPath,
+            backdropPath: fav.media.backdropPath,
+            voteAverage: fav.media.voteAverage,
+            voteCount: fav.media.voteCount,
+          },
+        })),
+      });
     } catch (err) {
       next(err);
     }

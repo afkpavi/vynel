@@ -5,9 +5,13 @@ import helmet from "helmet";
 import { env } from "./config/env.js";
 import { auth } from "./lib/auth.js";
 import { errorHandler, notFoundHandler } from "./middleware/error-handler.js";
+import { feedRouter } from "./routes/feed.routes.js";
 import { healthRouter } from "./routes/health.routes.js";
+import { logsRouter } from "./routes/logs.routes.js";
 import { meRouter } from "./routes/me.routes.js";
 import { moviesRouter } from "./routes/movies.routes.js";
+import { postsRouter } from "./routes/posts.routes.js";
+import { usersRouter } from "./routes/users.routes.js";
 import { uploadDirectory } from "./services/storage/index.js";
 
 export function createApp() {
@@ -40,6 +44,10 @@ export function createApp() {
   app.use("/api/health", healthRouter);
   app.use("/api/me", meRouter);
   app.use("/api/movies", moviesRouter);
+  app.use("/api/logs", logsRouter);
+  app.use("/api/posts", postsRouter);
+  app.use("/api/feed", feedRouter);
+  app.use("/api/users", usersRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

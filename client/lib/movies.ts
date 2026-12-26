@@ -1,6 +1,7 @@
 import { apiFetch } from "./api";
 
 export interface MovieSummary {
+  id?: string;
   tmdbId: number;
   mediaType: "MOVIE";
   title: string;
@@ -25,6 +26,30 @@ export interface MovieCastMember {
   name: string;
   character: string;
   profilePath: string | null;
+}
+
+export interface ViewerMovieState {
+  watched: boolean;
+  liked: boolean;
+  watchlisted: boolean;
+  rating: number | null;
+  logCount: number;
+}
+
+export interface MovieReviewItem {
+  id: string;
+  watchedDate: string;
+  isRewatch: boolean;
+  rating: number | null;
+  review: string;
+  hasSpoilers: boolean;
+  createdAt: string;
+  user: {
+    id: string;
+    name: string;
+    handle: string | null;
+    image: string | null;
+  };
 }
 
 export interface MovieDetailResult {
@@ -53,6 +78,44 @@ export interface MovieDetailResult {
     ratingCount: number;
     logCount: number;
   };
+  viewerState: ViewerMovieState | null;
+  recentReviews: MovieReviewItem[];
+}
+
+export interface DiaryEntryItem {
+  id: string;
+  watchedDate: string;
+  isRewatch: boolean;
+  rating: number | null;
+  review: string | null;
+  hasSpoilers: boolean;
+  createdAt: string;
+  movie: MovieSummary;
+}
+
+export interface PublicUserProfile {
+  id: string;
+  name: string;
+  handle: string | null;
+  bio: string | null;
+  image: string | null;
+  bannerUrl: string | null;
+  createdAt: string;
+  isOwnProfile: boolean;
+  isFollowing: boolean;
+  stats: {
+    watchedCount: number;
+    diaryCount: number;
+    reviewCount: number;
+    watchlistCount: number;
+    likedCount: number;
+    followerCount: number;
+    followingCount: number;
+  };
+  favorites: {
+    position: number;
+    movie: MovieSummary;
+  }[];
 }
 
 export type TmdbImageSize =
@@ -99,4 +162,103 @@ export const moviesApi = {
 
   detail: (tmdbId: number | string) =>
     apiFetch<MovieDetailResult>(`/api/movies/${tmdbId}`),
+
+  updateState: (
+    tmdbId: number | string,
+    payload: {
+      watched?: boolean;
+      liked?: boolean;
+      watchlisted?: boolean;
+      rating?: number | null;
+    },
+  ) =>
+    apiFetch<{
+      state: ViewerMovieState;
+      vynelStats: MovieDetailResult["vynelStats"];
+    }>(`/api/movies/${tmdbId}/state`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+};
+
+export const logsApi = {
+  create: (payload: {
+    tmdbId: number;
+    watchedDate: string;
+    isRewatch: boolean;
+    rating: number | null;
+    review: string | null;
+    hasSpoilers: boolean;
+  }) =>
+    apiFetch<{ log: DiaryEntryItem }>("/api/logs", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  update: (
+    logId: string,
+    payload: {
+      watchedDate?: string;
+      isRewatch?: boolean;
+      rating?: number | null;
+      review?: string | null;
+      hasSpoilers?: boolean;
+    },
+  ) =>
+    apiFetch<{ log: DiaryEntryItem }>(`/api/logs/${logId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+
+  remove: (logId: string) =>
+    apiFetch<void>(`/api/logs/${logId}`, {
+      method: "DELETE",
+    }),
+};
+
+export const usersApi = {
+  profile: (handle: string) =>
+    apiFetch<{ profile: PublicUserProfile }>(
+      `/api/users/${encodeURIComponent(handle)}`,
+    ),
+
+  diary: (handle: string) =>
+    apiFetch<{ entries: DiaryEntryItem[] }>(
+      `/api/users/${encodeURIComponent(handle)}/diary`,
+    ),
+
+  reviews: (handle: string) =>
+    apiFetch<{ reviews: (DiaryEntryItem & { review: string })[] }>(
+      `/api/users/${encodeURIComponent(handle)}/reviews`,
+    ),
+
+  films: (handle: string) =>
+    apiFetch<{
+      films: {
+        watched: boolean;
+        liked: boolean;
+        rating: number | null;
+        watchedAt: string | null;
+        movie: MovieSummary;
+      }[];
+    }>(`/api/users/${encodeURIComponent(handle)}/films`),
+
+  watchlist: (handle: string) =>
+    apiFetch<{ films: { updatedAt: string; movie: MovieSummary }[] }>(
+      `/api/users/${encodeURIComponent(handle)}/watchlist`,
+    ),
+
+  likes: (handle: string) =>
+    apiFetch<{
+      films: { rating: number | null; updatedAt: string; movie: MovieSummary }[];
+    }>(`/api/users/${encodeURIComponent(handle)}/likes`),
+
+  updateFavorites: (tmdbIds: number[]) =>
+    apiFetch<{ favorites: PublicUserProfile["favorites"] }>(
+      "/api/me/favorites",
+      {
+        method: "PUT",
+        body: JSON.stringify({ tmdbIds }),
+      },
+    ),
 };
