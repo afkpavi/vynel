@@ -73,3 +73,31 @@ model Verification {
   @@index([identifier])
   @@map("verification")
 }
+
+enum MediaType {
+  MOVIE
+}
+
+model Media {
+  id            String    @id @default(cuid())
+  tmdbId        Int
+  mediaType     MediaType @default(MOVIE)
+  title         String
+  originalTitle String?
+  tagline       String?
+  overview      String?
+  releaseDate   DateTime?
+  runtime       Int?
+  posterPath    String?
+  backdropPath  String?
+  genres        String[]  @default([])
+  voteAverage   Float?
+  voteCount     Int?
+  cachedAt      DateTime  @default(now())
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@unique([tmdbId, mediaType])
+  @@index([title])
+  @@map("media")
+}

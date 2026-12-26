@@ -7,6 +7,7 @@ import { auth } from "./lib/auth.js";
 import { errorHandler, notFoundHandler } from "./middleware/error-handler.js";
 import { healthRouter } from "./routes/health.routes.js";
 import { meRouter } from "./routes/me.routes.js";
+import { moviesRouter } from "./routes/movies.routes.js";
 import { uploadDirectory } from "./services/storage/index.js";
 
 export function createApp() {
@@ -38,6 +39,7 @@ export function createApp() {
 
   app.use("/api/health", healthRouter);
   app.use("/api/me", meRouter);
+  app.use("/api/movies", moviesRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);
