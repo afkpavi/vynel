@@ -1,4 +1,4 @@
-import { PostType } from "@prisma/client";
+import { NotificationType, PostType } from "@prisma/client";
 import { Router } from "express";
 import multer from "multer";
 import { z } from "zod";
@@ -10,6 +10,7 @@ import {
   type AuthenticatedRequest,
 } from "../middleware/auth.middleware.js";
 import { validate } from "../middleware/validate.js";
+import { createNotification } from "../services/notification.service.js";
 import { postInclude, serializePosts } from "../services/post.service.js";
 import { storageService } from "../services/storage/index.js";
 import { tmdbService } from "../services/tmdb.service.js";
@@ -112,11 +113,12 @@ postsRouter.post(
       let parentId: string | null = null;
       let rootId: string | null = null;
       let repostOfId: string | null = null;
+      let notifyRecipientId: string | null = null;
 
       if (body.parentId) {
         const parent = await prisma.post.findUnique({
           where: { id: body.parentId },
-          select: { id: true, rootId: true },
+          select: { id: true, rootId: true, authorId: true },
         });
         if (!parent) {
           throw new AppError(404, "PARENT_NOT_FOUND", "Parent post not found");
@@ -124,10 +126,17 @@ postsRouter.post(
         type = PostType.REPLY;
         parentId = parent.id;
         rootId = parent.rootId ?? parent.id;
+        notifyRecipientId = parent.authorId;
       } else if (body.quoteOfId) {
         const target = await prisma.post.findUnique({
           where: { id: body.quoteOfId },
-          select: { id: true, type: true, repostOfId: true },
+          select: {
+            id: true,
+            type: true,
+            repostOfId: true,
+            authorId: true,
+            repostOf: { select: { authorId: true } },
+          },
         });
         if (!target) {
           throw new AppError(404, "POST_NOT_FOUND", "Quoted post not found");
@@ -137,6 +146,10 @@ postsRouter.post(
           target.type === PostType.REPOST && target.repostOfId
             ? target.repostOfId
             : target.id;
+        notifyRecipientId =
+          target.type === PostType.REPOST && target.repostOf
+            ? target.repostOf.authorId
+            : target.authorId;
       }
 
       let mediaId: string | null = null;
@@ -169,6 +182,23 @@ postsRouter.post(
       });
 
       const [serialized] = await serializePosts([created], userId);
+
+      if (notifyRecipientId && type === PostType.REPLY) {
+        void createNotification({
+          recipientId: notifyRecipientId,
+          actorId: userId,
+          type: NotificationType.REPLY,
+          postId: created.id,
+        });
+      } else if (notifyRecipientId && type === PostType.QUOTE) {
+        void createNotification({
+          recipientId: notifyRecipientId,
+          actorId: userId,
+          type: NotificationType.QUOTE,
+          postId: created.id,
+        });
+      }
+
       res.status(201).json({ post: serialized });
     } catch (err) {
       next(err);
@@ -247,7 +277,7 @@ postsRouter.post(
 
       const target = await prisma.post.findUnique({
         where: { id: postId },
-        select: { id: true },
+        select: { id: true, authorId: true },
       });
       if (!target) {
         throw new AppError(404, "POST_NOT_FOUND", "Post not found");
@@ -268,6 +298,12 @@ postsRouter.post(
           data: { userId, postId },
         });
         liked = true;
+        void createNotification({
+          recipientId: target.authorId,
+          actorId: userId,
+          type: NotificationType.LIKE,
+          postId,
+        });
       }
 
       const likeCount = await prisma.postLike.count({ where: { postId } });
@@ -332,7 +368,13 @@ postsRouter.post(
 
       const target = await prisma.post.findUnique({
         where: { id: postId },
-        select: { id: true, type: true, repostOfId: true },
+        select: {
+          id: true,
+          type: true,
+          repostOfId: true,
+          authorId: true,
+          repostOf: { select: { authorId: true } },
+        },
       });
       if (!target) {
         throw new AppError(404, "POST_NOT_FOUND", "Post not found");
@@ -342,6 +384,10 @@ postsRouter.post(
         target.type === PostType.REPOST && target.repostOfId
           ? target.repostOfId
           : target.id;
+      const canonicalAuthorId =
+        target.type === PostType.REPOST && target.repostOf
+          ? target.repostOf.authorId
+          : target.authorId;
 
       const existing = await prisma.post.findFirst({
         where: {
@@ -365,6 +411,12 @@ postsRouter.post(
           },
         });
         reposted = true;
+        void createNotification({
+          recipientId: canonicalAuthorId,
+          actorId: userId,
+          type: NotificationType.REPOST,
+          postId: canonicalId,
+        });
       }
 
       const repostCount = await prisma.post.count({

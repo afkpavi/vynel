@@ -10,6 +10,7 @@ import {
   Calendar,
   Film,
   Heart,
+  Mail,
   MessageSquare,
   NotebookPen,
   Pencil,
@@ -38,6 +39,7 @@ import {
   type MovieSummary,
   type PublicUserProfile,
 } from "@/lib/movies";
+import { messagesApi } from "@/lib/realtime";
 import {
   feedApi,
   type EmbeddedFeedPost,
@@ -150,6 +152,23 @@ export default function UserProfilePage() {
       setIsTabLoading(false);
     }
   }, [activeTab, handle, profile]);
+
+  async function handleStartDm() {
+    if (!session) {
+      router.push("/login");
+      return;
+    }
+    if (!profile) return;
+    try {
+      const res = await messagesApi.createConversation({
+        memberIds: [profile.id],
+        isGroup: false,
+      });
+      router.push(`/messages?c=${encodeURIComponent(res.conversation.id)}`);
+    } catch {
+      // Ignore error
+    }
+  }
 
   async function handleToggleFollow() {
     if (!session) {
@@ -314,24 +333,35 @@ export default function UserProfilePage() {
               </div>
 
               {!profile.isOwnProfile && (
-                <Button
-                  size="sm"
-                  variant={profile.isFollowing ? "secondary" : "default"}
-                  disabled={isTogglingFollow}
-                  onClick={handleToggleFollow}
-                >
-                  {profile.isFollowing ? (
-                    <>
-                      <UserCheck className="size-4" />
-                      Following
-                    </>
-                  ) : (
-                    <>
-                      <UserPlus className="size-4" />
-                      Follow
-                    </>
-                  )}
-                </Button>
+                <div className="flex items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={handleStartDm}
+                    title={`Message @${profile.handle}`}
+                  >
+                    <Mail className="size-4" />
+                    Message
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant={profile.isFollowing ? "secondary" : "default"}
+                    disabled={isTogglingFollow}
+                    onClick={handleToggleFollow}
+                  >
+                    {profile.isFollowing ? (
+                      <>
+                        <UserCheck className="size-4" />
+                        Following
+                      </>
+                    ) : (
+                      <>
+                        <UserPlus className="size-4" />
+                        Follow
+                      </>
+                    )}
+                  </Button>
+                </div>
               )}
             </div>
           </div>

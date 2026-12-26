@@ -1,4 +1,4 @@
-import { PostType } from "@prisma/client";
+import { NotificationType, PostType } from "@prisma/client";
 import { Router } from "express";
 import { z } from "zod";
 import { AppError } from "../lib/errors.js";
@@ -9,6 +9,7 @@ import {
   type AuthenticatedRequest,
 } from "../middleware/auth.middleware.js";
 import { validate } from "../middleware/validate.js";
+import { createNotification } from "../services/notification.service.js";
 import { postInclude, serializePosts } from "../services/post.service.js";
 
 const handleParamsSchema = z.object({
@@ -353,6 +354,11 @@ usersRouter.post(
           data: { followerId, followingId: target.id },
         });
         following = true;
+        void createNotification({
+          recipientId: target.id,
+          actorId: followerId,
+          type: NotificationType.FOLLOW,
+        });
       }
 
       const followerCount = await prisma.follow.count({

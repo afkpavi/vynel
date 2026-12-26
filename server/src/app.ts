@@ -9,7 +9,9 @@ import { feedRouter } from "./routes/feed.routes.js";
 import { healthRouter } from "./routes/health.routes.js";
 import { logsRouter } from "./routes/logs.routes.js";
 import { meRouter } from "./routes/me.routes.js";
+import { messagesRouter } from "./routes/messages.routes.js";
 import { moviesRouter } from "./routes/movies.routes.js";
+import { notificationsRouter } from "./routes/notifications.routes.js";
 import { postsRouter } from "./routes/posts.routes.js";
 import { usersRouter } from "./routes/users.routes.js";
 import { uploadDirectory } from "./services/storage/index.js";
@@ -47,6 +49,8 @@ export function createApp() {
   app.use("/api/logs", logsRouter);
   app.use("/api/posts", postsRouter);
   app.use("/api/feed", feedRouter);
+  app.use("/api/notifications", notificationsRouter);
+  app.use("/api/messages", messagesRouter);
   app.use("/api/users", usersRouter);
 
   app.use(notFoundHandler);

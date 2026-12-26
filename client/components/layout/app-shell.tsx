@@ -15,6 +15,7 @@ import {
   User,
 } from "lucide-react";
 import { ComposeModal } from "@/components/feed/compose-modal";
+import { useRealtime } from "@/components/providers/realtime-provider";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
@@ -42,6 +43,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const { data: session, isPending } = useSession();
+  const { unreadNotifications } = useRealtime();
   const [composeOpen, setComposeOpen] = useState(false);
 
   const user = session?.user as SessionUserWithHandle | undefined;
@@ -141,7 +143,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                         isActive ? "text-primary" : "text-muted-foreground",
                       )}
                     />
-                    {item.label}
+                    <span className="flex-1">{item.label}</span>
+                    {item.href === "/notifications" &&
+                      unreadNotifications > 0 && (
+                        <span className="inline-flex min-w-5 items-center justify-center rounded-full bg-primary px-1.5 py-0.5 text-[11px] font-semibold text-primary-foreground">
+                          {unreadNotifications > 99
+                            ? "99+"
+                            : unreadNotifications}
+                        </span>
+                      )}
                   </Link>
                 );
               })}
@@ -250,11 +260,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               key={item.href}
               href={item.href}
               className={cn(
-                "flex flex-col items-center gap-1 rounded-md px-3 py-1.5 text-[11px] font-medium transition-colors",
+                "relative flex flex-col items-center gap-1 rounded-md px-3 py-1.5 text-[11px] font-medium transition-colors",
                 isActive ? "text-primary" : "text-muted-foreground",
               )}
             >
               <Icon className="size-5" />
+              {item.href === "/notifications" && unreadNotifications > 0 && (
+                <span className="absolute right-2 top-1 size-2 rounded-full bg-primary" />
+              )}
               <span>{item.label}</span>
             </Link>
           );
